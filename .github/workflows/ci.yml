@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Syntax check every module
+        run: |
+          fail=0
+          for f in $(find tgcloud -name '*.js'); do
+            cp "$f" /tmp/check.mjs
+            if ! node --check /tmp/check.mjs; then
+              echo "::error file=$f::syntax error"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: No stray .js files outside the deployed locations
+        run: |
+          stray=$(find tgcloud -name '*.js' \
+            ! -path 'tgcloud/lib/*' ! -path 'tgcloud/handlers/*' \
+            ! -path 'tgcloud/endpoints/*' ! -name schema.js)
+          if [ -n "$stray" ]; then echo "::error::Not deployed by tgcloud:"; echo "$stray"; exit 1; fi
+
+      - name: Relative imports must end in .js
+        run: |
+          bad=$(grep -rnE "from '\.{1,2}/[^']*'" tgcloud | grep -v "\.js'" || true)
+          if [ -n "$bad" ]; then echo "::error::Relative import without .js:"; echo "$bad"; exit 1; fi
+
+  # Deploys on every push to main, like Render. The repo is the source of
+  # truth: `push --force` overwrites whatever is deployed (including edits made
+  # in @BotFather), and `migrate --yes` applies every schema change you have
+  # declared, including drops, which only happen for things you explicitly marked
+  # `.deprecated()` in schema.js. Changes the CLI cannot automate (e.g. changing a
+  # column's type) are skipped: run `npx tgcloud migrate` yourself for those.
+  # Needs the repository secret TGCLOUD_TOKEN (BotFather -> your bot ->
+  # Serverless -> CLI Access -> Access token). Without it this job skips itself.
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    concurrency: deploy
+    env:
+      TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Deploy
+        run: |
+          if [ -z "$TGCLOUD_TOKEN" ]; then
+            echo "::warning::TGCLOUD_TOKEN secret is not set; skipping deploy."
+            exit 0
+          fi
+          npx tgcloud push --force
+          npx tgcloud migrate --yes
