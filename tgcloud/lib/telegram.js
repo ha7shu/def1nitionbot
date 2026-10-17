@@ -2,6 +2,7 @@ import { api, BotApiError, InputFile } from 'sdk';
 import { sleep, toPlain } from './util.js';
 
 const MAX_RETRY_AFTER_S = 5; // never sleep longer than this inside a handler
+const MAX_TEXT_CHARS = 4096; // Telegram's limit for a text message
 
 // Retry once on 429 Too Many Requests, honouring Telegram's retry_after.
 async function withRetry(fn) {
@@ -20,8 +21,11 @@ async function withRetry(fn) {
   }
 }
 
+// Safety net: Telegram rejects text over 4096 chars, so clip rather than send nothing.
+const clip = (text) => (text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS - 1)}\u2026` : text);
+
 export const say = (chatId, text, extra = {}) =>
-  withRetry(() => api.sendMessage({ chat_id: chatId, text, ...extra }));
+  withRetry(() => api.sendMessage({ chat_id: chatId, text: clip(String(text)), ...extra }));
 
 // Send Markdown; if Telegram can't parse it, resend as plain text so the
 // user still gets their definition.

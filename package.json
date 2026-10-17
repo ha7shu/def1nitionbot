@@ -1,12 +1,20 @@
 {
-  "name": "word_wise_definition_bot",
+  "name": "word-wise-bot",
+  "version": "1.1.0",
   "private": true,
+  "type": "module",
+  "description": "Telegram dictionary bot (definitions, synonyms, Hindi, PDF export) on Telegram Serverless",
+  "scripts": {
+    "test": "node --import ./test/register.mjs --test test/util.test.js test/pdf.test.js test/dictionary.test.js test/bot.test.js test/platform.test.js",
+    "status": "tgcloud status",
+    "diff": "tgcloud diff",
+    "deploy": "tgcloud push",
+    "migrate": "tgcloud migrate"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "devDependencies": {
     "@tgcloud/cli": "^0.2.0"
-  },
-  "scripts": {
-    "deploy": "tgcloud push",
-    "status": "tgcloud status",
-    "run": "tgcloud run"
   }
 }

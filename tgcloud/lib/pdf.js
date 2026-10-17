@@ -59,7 +59,11 @@ function wrap(text, maxW) {
     else { push(); line = word; }
   }
   push();
-  return lines.length ? lines.slice(0, MAX_LINES) : ['\u2014'];
+  if (!lines.length) return ['\u2014'];
+  if (lines.length <= MAX_LINES) return lines;
+  const cut = lines.slice(0, MAX_LINES); // absurdly long cell: show an ellipsis, not a silent cut
+  cut[MAX_LINES - 1] = cut[MAX_LINES - 1].slice(0, -3) + '...';
+  return cut;
 }
 
 const esc = (s) => s.replace(/([\\()])/g, '\\$1');
@@ -76,14 +80,15 @@ export function buildWordsPdf(entries) {
   const text = (font, size, rgb, x, yy, s) =>
     ops.push(`BT /${font} ${size} Tf ${rgb} rg ${num(x)} ${num(yy)} Td (${esc(s)}) Tj ET`);
 
-  const drawRow = (cells, header, shaded) => {
+  // Wrap every cell and work out the row height.
+  const measureRow = (cells, header) => {
     const lines = cells.map((c, i) => (header ? [c] : wrap(c, innerW[i])));
     const h = Math.max(...lines.map((l) => l.length)) * LEADING + 2 * PAD - (LEADING - FONT);
     return { lines, h };
   };
 
   const placeRow = (cells, header, shaded) => {
-    const { lines, h } = drawRow(cells, header, shaded);
+    const { lines, h } = measureRow(cells, header);
     if (!header && y - h < MARGIN_BOTTOM) newPage();
     let x = MARGIN_X;
     lines.forEach((ls, i) => {

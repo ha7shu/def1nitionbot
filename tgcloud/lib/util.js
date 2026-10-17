@@ -33,6 +33,12 @@ export function toPlain(md) {
   return String(md).replace(/\\([_*`\[])|[*_]/g, (_, escaped) => escaped ?? '');
 }
 
+// Collapse whitespace and clip to `max` characters, ending with an ellipsis.
+export function shorten(text, max) {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + '\u2026' : t;
+}
+
 // Telegram limits callback_data to 64 BYTES (not characters).
 export function utf8Length(s) {
   let n = 0;

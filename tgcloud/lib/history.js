@@ -29,7 +29,7 @@ export async function recordLookup(chatId, { word, definition, synonyms, antonym
 export async function getEntries(chatId) {
   return await db.select().from(history)
     .where(eq(history.chatId, chatId))
-    .orderBy(asc(history.firstSeen))
+    .orderBy(asc(history.firstSeen), asc(history.key)) // key breaks same-second ties
     .all();
 }
 
@@ -37,7 +37,7 @@ export async function getEntries(chatId) {
 export async function getRecent(chatId, limit = 10) {
   return await db.select().from(history)
     .where(eq(history.chatId, chatId))
-    .orderBy(desc(history.firstSeen))
+    .orderBy(desc(history.firstSeen), desc(history.key))
     .limit(limit)
     .all();
 }

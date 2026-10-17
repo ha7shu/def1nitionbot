@@ -8,26 +8,29 @@ import { normalizeInput } from '../lib/util.js';
 //   "clear:<yes|no>:<userId>"       -> the /clear confirmation buttons
 export default async function (cq) {
   const data = String(cq.data || '');
+  if (data.startsWith('retry:')) return handleRetry(cq, data.slice('retry:'.length));
+  if (data.startsWith('clear:')) return handleClear(cq, data);
+  return answerCallback(cq.id); // not ours: just stop the spinner
+}
 
-  if (data.startsWith('retry:')) {
-    const parsed = normalizeInput(data.slice('retry:'.length));
-    const chatId = cq.message?.chat?.id;
-    const messageId = cq.message?.message_id;
-    if (!parsed.ok || !chatId) return answerCallback(cq.id);
+async function handleRetry(cq, rawWord) {
+  const parsed = normalizeInput(rawWord);
+  const chatId = cq.message?.chat?.id;
+  const messageId = cq.message?.message_id;
+  if (!parsed.ok || !chatId) return answerCallback(cq.id);
 
-    await answerCallback(cq.id);
-    try {
-      // Replace the error text (this also removes its button, so it can't be spammed).
-      if (messageId) await editMessage(chatId, messageId, `Trying "${parsed.word}" again\u2026`);
-    } catch (e) {
-      console.warn('editMessage failed', e);
-    }
-    return answerWord(chatId, parsed.word);
+  await answerCallback(cq.id);
+  try {
+    // Replace the error text (this also removes its button, so it can't be spammed).
+    if (messageId) await editMessage(chatId, messageId, `Trying "${parsed.word}" again\u2026`);
+  } catch (e) {
+    console.warn('editMessage failed', e);
   }
+  return answerWord(chatId, parsed.word);
+}
 
-  const [action, choice, ownerId] = data.split(':');
-  if (action !== 'clear') return answerCallback(cq.id); // not ours: just stop the spinner
-
+async function handleClear(cq, data) {
+  const [, choice, ownerId] = data.split(':');
   const chatId = cq.message?.chat?.id;
   const messageId = cq.message?.message_id;
   if (!chatId || !messageId) {
