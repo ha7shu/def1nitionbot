@@ -7,7 +7,7 @@ import { normalizeInput, shorten } from '../lib/util.js';
 
 const START_TEXT =
   "Hi! Send me an English word and I'll give you its definition, " +
-  'synonyms, antonyms, example sentences and a Hindi translation.\n\n' +
+  'synonyms, antonyms and example sentences.\n\n' +
   "Send /pdf any time to get every word you've ever looked up as a downloadable table.\n\n" +
   'More: /recent, /stats, /clear (see /help).';
 

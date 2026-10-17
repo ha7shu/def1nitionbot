@@ -8,23 +8,15 @@ const RETRYABLE = new Set([502, 503, 504]);
 const REQUEST_TIMEOUT_MS = 5000;
 const HEDGE_DELAY_MS = 1500;            // start the 2nd dictionary provider if the 1st is this slow
 
-const HINDI_TOTAL_TIMEOUT_MS = 3000;    // how long a reply will wait for Hindi
-const HINDI_PROVIDER_TIMEOUT_MS = 2500;
-
 const MAX_MEANINGS = 3;                 // parts of speech shown
 const MAX_DEFS_PER_MEANING = 2;
 const MAX_SYNONYMS = 4;
 const MAX_ANTONYMS = 4;
 const MAX_DEFINITION_CHARS = 400;
 const MAX_EXAMPLE_CHARS = 250;
-const MAX_MESSAGE_CHARS = 3800;         // Telegram's hard limit is 4096; leave room for the Hindi line
+const MAX_MESSAGE_CHARS = 3800;         // Telegram's hard limit is 4096
 
-const LINGVA_INSTANCES = ['https://lingva.ml', 'https://lingva.lunar.icu'];
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WordWiseDefinitionBot/1.0)' };
-
-// NOTE: no env vars on this platform, so the optional MyMemory email boost is
-// a constant here. Put a real address in to raise the anonymous quota.
-const MYMEMORY_EMAIL = '';
 
 export class DictionaryServiceUnavailable extends Error {}
 
@@ -171,58 +163,6 @@ function hedgedLookup(word) {
   });
 }
 
-// --- Hindi translation (best effort) ----------------------------------------
-async function fetchMyMemory(word) {
-  let url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en%7Chi`;
-  if (MYMEMORY_EMAIL) url += `&de=${encodeURIComponent(MYMEMORY_EMAIL)}`;
-  try {
-    const res = await withTimeout(fetch(url, { headers: HEADERS }), HINDI_PROVIDER_TIMEOUT_MS);
-    if (!res.ok) throw new Error(`status ${res.status}`);
-    const data = await res.json();
-    if (data.responseStatus !== 200) return null;
-    const t = (data.responseData?.translatedText || '').trim();
-    if (!t || t.toUpperCase().includes('MYMEMORY WARNING')) return null;
-    if (t.toLowerCase() === word.trim().toLowerCase()) return null;
-    return t;
-  } catch (e) {
-    console.warn(`MyMemory failed for ${word}: ${e}`);
-    return null;
-  }
-}
-
-async function fetchLingva(word) {
-  for (const base of LINGVA_INSTANCES) {
-    try {
-      const res = await withTimeout(
-        fetch(`${base}/api/v1/en/hi/${encodeURIComponent(word)}`, { headers: HEADERS }),
-        HINDI_PROVIDER_TIMEOUT_MS);
-      if (!res.ok) throw new Error(`status ${res.status}`);
-      const t = ((await res.json()).translation || '').trim();
-      if (t && t.toLowerCase() !== word.trim().toLowerCase()) return t;
-    } catch (e) {
-      console.warn(`Lingva ${base} failed for ${word}: ${e}`);
-    }
-  }
-  return null;
-}
-
-async function fetchHindi(word) {
-  return (await fetchMyMemory(word)) || (await fetchLingva(word));
-}
-
-// Never rejects: resolves to null on timeout or failure.
-export async function fetchHindiWithTimeout(word) {
-  try {
-    return await withTimeout(fetchHindi(word), HINDI_TOTAL_TIMEOUT_MS);
-  } catch (_) {
-    return null;
-  }
-}
-
-export function composeText(body, hindi) {
-  return hindi ? `${body}\n\nHindi: *${escapeMd(hindi)}*` : body;
-}
-
 // --- Formatting -------------------------------------------------------------
 // Providers often list the same part of speech several times (one per
 // etymology); show each part of speech once.
@@ -292,22 +232,15 @@ function formatEntry(entry) {
 }
 
 // --- Orchestration ----------------------------------------------------------
-// Network lookup. Returns the BASE message in `text` plus `hindi` separately so
-// the cache can store them independently. Use composeText() to join them.
+// Network lookup. Throws DictionaryServiceUnavailable if no provider answered.
 export async function getWordInfo(word) {
-  const hindiPromise = fetchHindiWithTimeout(word); // runs in parallel, never rejects
-
   const { entry, definitive, lastError } = await hedgedLookup(word);
 
-  if (entry) {
-    const info = formatEntry(entry);
-    info.hindi = await hindiPromise;
-    return info;
-  }
+  if (entry) return formatEntry(entry);
 
   if (definitive) {
     return { text: `Sorry, I couldn't find a definition for *${escapeMd(word)}*.`,
-             word: null, definition: null, synonyms: [], antonyms: [], hindi: null };
+             word: null, definition: null, synonyms: [], antonyms: [] };
   }
   throw new DictionaryServiceUnavailable(`All dictionary providers unavailable: ${lastError}`);
 }

@@ -17,15 +17,15 @@ export const history = table('history', {
 }));
 
 // Cache of successful lookups, keyed by the lowercased word the user typed.
-// Lets repeat lookups skip the dictionary + Hindi APIs entirely.
+// Lets repeat lookups skip the dictionary APIs entirely.
 export const cache = table('cache', {
   key:          text('key').primaryKey(),
   word:         text('word').notNull(),       // headword as returned by the provider
-  body:         text('body').notNull(),       // formatted Markdown message, WITHOUT the Hindi line
+  body:         text('body').notNull(),       // formatted Markdown message
   definition:   text('definition').notNull(), // first definition (for history)
   synonyms:     json('synonyms').notNull().default([]),
   antonyms:     json('antonyms').notNull().default([]),
-  hindi:        text('hindi'),                // null when no translation was available
-  hindiTriedAt: integer('hindi_tried_at').notNull(), // unix s; Hindi is retried after a while if null
+  hindi:        text('hindi').deprecated('Hindi feature removed'),
+  hindiTriedAt: integer('hindi_tried_at').deprecated('Hindi feature removed'),
   cachedAt:     integer('cached_at').notNull(),      // unix s; entries expire after 30 days
 });
