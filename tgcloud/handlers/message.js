@@ -5,25 +5,24 @@ import { buildWordsPdf } from '../lib/pdf.js';
 import { say, sendPdf } from '../lib/telegram.js';
 import { normalizeInput, shorten } from '../lib/util.js';
 
-const START_TEXT =
-  "Hi! Send me an English word and I'll give you its definition, " +
-  'synonyms, antonyms and example sentences.\n\n' +
+const startText = (bot) =>
+  "Hi! Send me an English word and I'll give you a short definition, " +
+  'synonyms and antonyms.\n\n' +
+  `Works in any chat too: type @${bot} followed by a word.\n\n` +
   "Send /pdf any time to get every word you've ever looked up as a downloadable table.\n\n" +
   'More: /recent, /stats, /clear (see /help).';
 
-const HELP_TEXT =
-  "Just type any single English word, e.g. 'ephemeral', and I'll look it up. " +
-  'In a group, use /define <word> instead.\n\n' +
+const helpText = (bot) =>
+  "Just type any single English word, e.g. 'ephemeral', and I'll look it up.\n\n" +
+  `In a group, or any other chat, mention me: @${bot} ephemeral\n\n` +
   "Send /pdf any time to get a PDF table of every word you've ever looked up " +
   '(word, definition, synonyms, antonyms).\n\n' +
-  '/define <word> - look up a word\n' +
   '/recent - your 10 newest words\n' +
   '/stats - how many words you have looked up\n' +
   '/clear - delete your whole history (asks first)';
 
 const NOT_A_WORD = 'Please send a single English word.';
 const TOO_LONG = "That's too long to be a word. Please send a single English word.";
-const DEFINE_USAGE = 'Usage: /define <word>, e.g. /define ephemeral';
 const NO_WORDS_YET = "You haven't looked up any words yet";
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -36,6 +35,10 @@ async function botUsername() {
 }
 
 export default async function (message) {
+  // Results sent through inline mode arrive as ordinary messages (with
+  // `via_bot` set) in chats the bot can see; never answer those.
+  if (message.via_bot) return;
+
   const chatId = message.chat.id;
   const isPrivate = message.chat.type === 'private';
   let text = (message.text || '').trim();
@@ -43,19 +46,17 @@ export default async function (message) {
 
   if (text.startsWith('/')) return handleCommand(message, text);
 
-  // In groups people can mention the bot: "@MyBot ephemeral" -> "ephemeral".
+  // In groups the bot only reacts when mentioned: "@MyBot ephemeral" -> "ephemeral".
   if (!isPrivate) {
     const mention = /^@(\w+)\s+(\S.*)$/s.exec(text);
-    if (mention && mention[1].toLowerCase() === await botUsername()) text = mention[2].trim();
+    if (!mention || mention[1].toLowerCase() !== await botUsername()) return;
+    text = mention[2].trim();
   }
 
   // "define ephemeral?" -> "ephemeral"; rejects sentences and over-long input
   // before any network call.
   const parsed = normalizeInput(text);
-  if (!parsed.ok) {
-    if (!isPrivate) return; // stay quiet about ordinary group chatter
-    return say(chatId, parsed.reason === 'long' ? TOO_LONG : NOT_A_WORD);
-  }
+  if (!parsed.ok) return say(chatId, parsed.reason === 'long' ? TOO_LONG : NOT_A_WORD);
   return answerWord(chatId, parsed.word);
 }
 
@@ -63,27 +64,20 @@ async function handleCommand(message, text) {
   const chatId = message.chat.id;
 
   // "/pdf", "/pdf@MyBot", "/pdf extra args" -> command "pdf"
-  const [head, ...rest] = text.split(/\s+/);
+  const [head] = text.split(/\s+/);
   const [cmdRaw, target] = head.slice(1).split('@');
-  if (target && target.toLowerCase() !== await botUsername()) return; // addressed to another bot
+  const bot = await botUsername();
+  if (target && target.toLowerCase() !== bot) return; // addressed to another bot
 
   switch (cmdRaw.toLowerCase()) {
-    case 'start':  return say(chatId, START_TEXT);
-    case 'help':   return say(chatId, HELP_TEXT);
-    case 'define': return define(chatId, rest.join(' '));
+    case 'start':  return say(chatId, startText(bot));
+    case 'help':   return say(chatId, helpText(bot));
     case 'pdf':    return exportPdf(chatId);
     case 'recent': return showRecent(chatId);
     case 'stats':  return showStats(chatId);
     case 'clear':  return askClear(chatId, message.from?.id ?? 0);
     default:       return; // unknown commands are ignored
   }
-}
-
-async function define(chatId, arg) {
-  if (!arg.trim()) return say(chatId, DEFINE_USAGE);
-  const parsed = normalizeInput(arg);
-  if (!parsed.ok) return say(chatId, parsed.reason === 'long' ? TOO_LONG : NOT_A_WORD);
-  return answerWord(chatId, parsed.word);
 }
 
 async function exportPdf(chatId) {

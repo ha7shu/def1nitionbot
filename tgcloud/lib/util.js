@@ -48,3 +48,29 @@ export function utf8Length(s) {
   }
   return n;
 }
+
+// First clause of a dictionary definition: stops at the first ";" or sentence
+// end (ignoring anything inside parentheses), drops trailing punctuation, and
+// if still too long is cut at a word boundary with an ellipsis.
+export function briefDefinition(text, max = 110) {
+  let t = String(text ?? '').replace(/\s+/g, ' ').trim();
+
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && i >= 12 &&
+             (c === ';' || (c === '.' && t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? '')))) {
+      t = t.slice(0, i);
+      break;
+    }
+  }
+
+  t = t.replace(/[\s.,;:]+$/, '');
+  if (t.length <= max) return t;
+
+  const cut = t.slice(0, max - 1);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s.,;:]+$/, '') + '\u2026';
+}

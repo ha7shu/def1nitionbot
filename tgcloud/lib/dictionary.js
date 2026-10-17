@@ -1,5 +1,5 @@
 import { fetch } from 'sdk';
-import { withTimeout, sleep, shorten } from './util.js';
+import { withTimeout, sleep, briefDefinition } from './util.js';
 
 // --- Tunables ---------------------------------------------------------------
 const MAX_RETRIES = 2;                  // total attempts per provider URL
@@ -8,13 +8,11 @@ const RETRYABLE = new Set([502, 503, 504]);
 const REQUEST_TIMEOUT_MS = 5000;
 const HEDGE_DELAY_MS = 1500;            // start the 2nd dictionary provider if the 1st is this slow
 
-const MAX_MEANINGS = 3;                 // parts of speech shown
-const MAX_DEFS_PER_MEANING = 2;
-const MAX_SYNONYMS = 4;
-const MAX_ANTONYMS = 4;
-const MAX_DEFINITION_CHARS = 400;
-const MAX_EXAMPLE_CHARS = 250;
-const MAX_MESSAGE_CHARS = 3800;         // Telegram's hard limit is 4096
+const MAX_MEANINGS = 2;                 // parts of speech shown (one short definition each)
+const MAX_SYNONYMS = 3;
+const MAX_ANTONYMS = 3;
+const MAX_DEFINITION_CHARS = 110;
+const MAX_EXAMPLE_CHARS = 100;          // longer examples are skipped rather than cut mid-sentence
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WordWiseDefinitionBot/1.0)' };
 
@@ -190,44 +188,42 @@ function mergeByPartOfSpeech(meanings) {
 }
 
 function formatMeaning(m) {
-  const lines = [];
-  if (m.partOfSpeech) lines.push(`*${escapeMd(m.partOfSpeech)}*`);
+  const d = m.definitions[0];
+  const definition = briefDefinition(d.definition, MAX_DEFINITION_CHARS);
+  const lines = [m.partOfSpeech
+    ? `*${escapeMd(m.partOfSpeech)}* \u2014 ${escapeMd(definition)}`
+    : escapeMd(definition)];
 
-  const shown = [];
-  m.definitions.slice(0, MAX_DEFS_PER_MEANING).forEach((d, i) => {
-    const definition = shorten(d.definition, MAX_DEFINITION_CHARS);
-    shown.push(definition);
-    lines.push(`${i + 1}. ${escapeMd(definition)}`);
-    if (d.example) lines.push(`   e.g. "${escapeMd(shorten(d.example, MAX_EXAMPLE_CHARS))}"`);
-  });
+  const example = String(d.example ?? '').replace(/\s+/g, ' ').trim();
+  if (example && example.length <= MAX_EXAMPLE_CHARS) lines.push(`e.g. "${escapeMd(example)}"`);
 
-  const bold = (list, max) => list.slice(0, max).map((s) => `*${escapeMd(s)}*`).join(', ');
-  if (m.synonyms.length) lines.push(`Synonyms: ${bold(m.synonyms, MAX_SYNONYMS)}`);
-  if (m.antonyms.length) lines.push(`Antonyms: ${bold(m.antonyms, MAX_ANTONYMS)}`);
-
-  return { text: lines.join('\n'), firstDefinition: shown[0] ?? null, synonyms: m.synonyms, antonyms: m.antonyms };
+  return { text: lines.join('\n'), definition, synonyms: m.synonyms, antonyms: m.antonyms };
 }
 
+// Compact card: headword + pronunciation, one short definition per part of
+// speech, then a single merged synonyms / antonyms line.
 function formatEntry(entry) {
-  const head = [`*${escapeMd(entry.word)}*`];
-  if (entry.phonetic) head.push(`_${escapeMd(entry.phonetic)}_`);
+  const blocks = mergeByPartOfSpeech(entry.meanings).slice(0, MAX_MEANINGS).map(formatMeaning);
+  const synonyms = uniq(blocks.flatMap((b) => b.synonyms)).slice(0, MAX_SYNONYMS);
+  const antonyms = uniq(blocks.flatMap((b) => b.antonyms)).slice(0, MAX_ANTONYMS);
 
-  let text = head.join('\n');
-  const used = [];
-  for (const m of mergeByPartOfSpeech(entry.meanings).slice(0, MAX_MEANINGS)) {
-    const block = formatMeaning(m);
-    // Always show the first block; drop later ones that would overflow the message.
-    if (used.length && text.length + 2 + block.text.length > MAX_MESSAGE_CHARS) break;
-    text += `\n\n${block.text}`;
-    used.push(block);
-  }
+  const bold = (list) => list.map((s) => `*${escapeMd(s)}*`).join(', ');
+  const head = entry.phonetic
+    ? `*${escapeMd(entry.word)}* _${escapeMd(entry.phonetic)}_`
+    : `*${escapeMd(entry.word)}*`;
+
+  const sections = [head, blocks.map((b) => b.text).join('\n')];
+  const extras = [];
+  if (synonyms.length) extras.push(`Synonyms: ${bold(synonyms)}`);
+  if (antonyms.length) extras.push(`Antonyms: ${bold(antonyms)}`);
+  if (extras.length) sections.push(extras.join('\n'));
 
   return {
-    text,
+    text: sections.join('\n\n'),
     word: entry.word,
-    definition: used[0]?.firstDefinition ?? null,
-    synonyms: uniq(used.flatMap((b) => b.synonyms)),
-    antonyms: uniq(used.flatMap((b) => b.antonyms)),
+    definition: blocks[0]?.definition ?? null,
+    synonyms,
+    antonyms,
   };
 }
 
