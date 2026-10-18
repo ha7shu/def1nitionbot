@@ -9,10 +9,10 @@ const REQUEST_TIMEOUT_MS = 5000;
 const HEDGE_DELAY_MS = 1500;            // start the 2nd dictionary provider if the 1st is this slow
 
 const MAX_MEANINGS = 2;                 // parts of speech shown (one short definition each)
-const MAX_SYNONYMS = 3;
-const MAX_ANTONYMS = 3;
-const MAX_DEFINITION_CHARS = 110;
-const MAX_EXAMPLE_CHARS = 100;          // longer examples are skipped rather than cut mid-sentence
+const MAX_SYNONYMS = 4;
+const MAX_ANTONYMS = 4;
+const MAX_DEFINITION_CHARS = 180;
+const MAX_EXAMPLE_CHARS = 120;          // longer examples are skipped rather than cut mid-sentence
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WordWiseDefinitionBot/1.0)' };
 
