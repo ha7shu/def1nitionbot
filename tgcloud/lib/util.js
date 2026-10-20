@@ -2,6 +2,10 @@
 
 export const MAX_WORD_LENGTH = 45;
 
+// Shared by dictionary.js (what the card shows) and history.js (what is stored).
+export const MAX_SYNONYMS = 4;
+export const MAX_ANTONYMS = 4;
+
 // setTimeout may not exist in the sandbox; degrade gracefully instead of crashing.
 export const sleep = (ms) =>
   typeof setTimeout === 'function' ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
@@ -61,7 +65,7 @@ export function briefDefinition(text, max = 180) {
     if (c === '(') depth++;
     else if (c === ')') depth = Math.max(0, depth - 1);
     else if (depth === 0 && i >= 12 &&
-             (c === '.' && t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? ''))) {
+      (c === '.' && t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? ''))) {
       t = t.slice(0, i);
       break;
     }

@@ -1,22 +1,22 @@
 import { fetch } from 'sdk';
-import { withTimeout, sleep, briefDefinition } from './util.js';
+import {
+  withTimeout, sleep, briefDefinition, MAX_SYNONYMS, MAX_ANTONYMS,
+} from './util.js';
 
 // --- Tunables ---------------------------------------------------------------
 const MAX_RETRIES = 2;                  // total attempts per provider URL
 const RETRY_BACKOFF_MS = 500;
 const RETRYABLE = new Set([502, 503, 504]);
-const REQUEST_TIMEOUT_MS = 5000;
-const HEDGE_DELAY_MS = 1500;            // start the 2nd dictionary provider if the 1st is this slow
+const REQUEST_TIMEOUT_MS = 3500;        // fail fast; the hedge covers a slow provider
+const HEDGE_DELAY_MS = 1000;            // start the 2nd provider if the 1st is this slow
 
 const MAX_MEANINGS = 2;                 // parts of speech shown (one short definition each)
-const MAX_SYNONYMS = 4;
-const MAX_ANTONYMS = 4;
-const MAX_DEFINITION_CHARS = 180;
+const MAX_DEFINITION_CHARS = 240;
 const MAX_EXAMPLE_CHARS = 120;          // longer examples are skipped rather than cut mid-sentence
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WordWiseDefinitionBot/1.0)' };
 
-export class DictionaryServiceUnavailable extends Error {}
+export class DictionaryServiceUnavailable extends Error { }
 
 // Escape the special characters of Telegram's legacy "Markdown" parse mode.
 export function escapeMd(text) {
@@ -29,6 +29,7 @@ const wordList = (arr) =>
 
 // --- HTTP -------------------------------------------------------------------
 // The sdk's fetch has no documented timeout option, so timeouts use withTimeout().
+// Only 502/503/504 are retried; a 404 or other status is returned to the caller.
 async function getWithRetries(url) {
   let lastErr = null;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -49,9 +50,11 @@ async function getWithRetries(url) {
   throw new DictionaryServiceUnavailable(`${url} unavailable after retries: ${lastErr}`);
 }
 
-// --- Provider: freedictionaryapi.com ----------------------------------------
+// --- Providers --------------------------------------------------------------
 // Every provider resolves to null ("not found") or { word, phonetic, meanings }
 // where meanings = [{ partOfSpeech, definitions: [{definition, example}], synonyms, antonyms }].
+
+// freedictionaryapi.com
 async function fetchFreeDictionaryApi(word) {
   const res = await getWithRetries(
     `https://freedictionaryapi.com/api/v1/entries/en/${encodeURIComponent(word.toLowerCase())}`);
@@ -81,7 +84,7 @@ async function fetchFreeDictionaryApi(word) {
   return { word: data.word || word, phonetic, meanings };
 }
 
-// --- Provider: dictionaryapi.dev --------------------------------------------
+// dictionaryapi.dev
 async function fetchDictionaryApiDev(word) {
   const res = await getWithRetries(
     `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.toLowerCase())}`);
@@ -143,14 +146,17 @@ function hedgedLookup(word) {
       if (started < total && typeof setTimeout === 'function') {
         timer = setTimeout(startNext, HEDGE_DELAY_MS);
       }
+
+      const t0 = Date.now();
       Promise.resolve().then(() => fetchFn(word)).then(
         (entry) => {
+          console.log(`${name}: ${Date.now() - t0}ms (${entry ? 'hit' : 'miss'}) for "${word}"`);
           definitive = true;
           if (entry) finish({ entry, definitive, lastError });
           else onSettled(); // confirmed "not found" here; others may still know it
         },
         (err) => {
-          console.warn(`Provider ${name} failed for ${word}: ${err}`);
+          console.warn(`${name}: failed after ${Date.now() - t0}ms for "${word}": ${err}`);
           lastError = err;
           onSettled();
         },
@@ -230,13 +236,18 @@ function formatEntry(entry) {
 // --- Orchestration ----------------------------------------------------------
 // Network lookup. Throws DictionaryServiceUnavailable if no provider answered.
 export async function getWordInfo(word) {
+  const t0 = Date.now();
   const { entry, definitive, lastError } = await hedgedLookup(word);
+  console.log(`lookup "${word}": ${Date.now() - t0}ms, ` +
+    `${entry ? 'found' : definitive ? 'not found' : 'providers down'}`);
 
   if (entry) return formatEntry(entry);
 
   if (definitive) {
-    return { text: `Sorry, I couldn't find a definition for *${escapeMd(word)}*.`,
-             word: null, definition: null, synonyms: [], antonyms: [] };
+    return {
+      text: `Sorry, I couldn't find a definition for *${escapeMd(word)}*.`,
+      word: null, definition: null, synonyms: [], antonyms: []
+    };
   }
   throw new DictionaryServiceUnavailable(`All dictionary providers unavailable: ${lastError}`);
 }

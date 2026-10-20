@@ -1,9 +1,9 @@
 import { getWordInfo } from './dictionary.js';
 import { readCache, writeCache } from './cache.js';
 
-// Bump the prefix whenever the message format changes, so rows cached in the
-// old format are ignored (they simply expire / stay unused).
-const CACHE_VERSION = 'v3';
+// Bump the prefix whenever the message format or limits change, so rows cached
+// in the old format are ignored (they simply expire / stay unused).
+const CACHE_VERSION = 'v4';
 
 // Cache-first lookup. `onMiss` fires right before network calls start
 // (used to show the typing indicator only when the user will actually wait).

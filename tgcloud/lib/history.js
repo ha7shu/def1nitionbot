@@ -1,9 +1,7 @@
 import { db } from 'sdk';
 import { eq, asc, desc } from 'sdk/db';
 import { history } from '../schema.js';
-
-const MAX_SYNONYMS = 4;
-const MAX_ANTONYMS = 4;
+import { MAX_SYNONYMS, MAX_ANTONYMS } from './util.js';
 
 export async function recordLookup(chatId, { word, definition, synonyms, antonyms }) {
   if (!word || !definition) return;

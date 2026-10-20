@@ -1,31 +1,29 @@
 import { table, integer, text, json, index } from 'sdk/db';
 
-// One row per (chat, word). Replaces the Upstash Redis hash `word_history:<chat_id>`.
-// `key` is "<chatId>:<lowercased word>", so a single-column primary key gives us
-// the same "look it up again -> upsert, keep first_seen" behaviour as HSET.
+// One row per (chat, word) lookup history.
+// `key` is "<chatId>:<lowercased word>", so the single-column primary key gives
+// upsert behaviour: looking a word up again refreshes it but keeps first_seen.
 // No foreign keys on this platform, and none are needed here.
 export const history = table('history', {
-  key:       text('key').primaryKey(),
-  chatId:    integer('chat_id').notNull(),
-  word:      text('word').notNull(),
+  key: text('key').primaryKey(),
+  chatId: integer('chat_id').notNull(),
+  word: text('word').notNull(),
   definition: text('definition').notNull(),
-  synonyms:  json('synonyms').notNull().default([]),
-  antonyms:  json('antonyms').notNull().default([]),
+  synonyms: json('synonyms').notNull().default([]),
+  antonyms: json('antonyms').notNull().default([]),
   firstSeen: integer('first_seen').notNull(), // unix seconds
 }, (t) => ({
   chatIdx: index('idx_history_chat').on(t.chatId, t.firstSeen),
 }));
 
-// Cache of successful lookups, keyed by the lowercased word the user typed.
-// Lets repeat lookups skip the dictionary APIs entirely.
+// Cache of successful lookups, keyed by "<CACHE_VERSION>:<lowercased word>".
+// Repeat lookups skip the dictionary APIs entirely.
 export const cache = table('cache', {
-  key:          text('key').primaryKey(),
-  word:         text('word').notNull(),       // headword as returned by the provider
-  body:         text('body').notNull(),       // formatted Markdown message
-  definition:   text('definition').notNull(), // first definition (for history)
-  synonyms:     json('synonyms').notNull().default([]),
-  antonyms:     json('antonyms').notNull().default([]),
-  hindi:        text('hindi').deprecated('Hindi feature removed'),
-  hindiTriedAt: integer('hindi_tried_at').deprecated('Hindi feature removed'),
-  cachedAt:     integer('cached_at').notNull(),      // unix s; entries expire after 30 days
+  key: text('key').primaryKey(),
+  word: text('word').notNull(),       // headword as returned by the provider
+  body: text('body').notNull(),       // formatted Markdown message
+  definition: text('definition').notNull(), // first definition (used for history)
+  synonyms: json('synonyms').notNull().default([]),
+  antonyms: json('antonyms').notNull().default([]),
+  cachedAt: integer('cached_at').notNull(), // unix s; entries expire after 30 days
 });
