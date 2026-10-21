@@ -8,7 +8,7 @@ export const MAX_ANTONYMS = 4;
 
 // setTimeout may not exist in the sandbox; degrade gracefully instead of crashing.
 export const sleep = (ms) =>
-  typeof setTimeout === 'function' ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
+typeof setTimeout === 'function' ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
 
 export function withTimeout(promise, ms) {
   if (typeof setTimeout !== 'function') return promise;
@@ -53,28 +53,43 @@ export function utf8Length(s) {
   return n;
 }
 
-// First sentence of a dictionary definition: stops at the first sentence end
-// (ignoring anything inside parentheses), keeps ";" clauses, drops trailing
-// punctuation, and if still too long is cut at a word boundary with an ellipsis.
-export function briefDefinition(text, max = 180) {
-  let t = String(text ?? '').replace(/\s+/g, ' ').trim();
+// Brief definition: keeps whole sentences while they fit under `max` characters
+// (at most `maxSentences`). Sentence ends are ". " followed by a capital letter,
+// ignoring anything inside parentheses, so abbreviations like "e.g." are safe.
+// If even the first sentence is too long, it is cut at a word boundary with an
+// ellipsis. Trailing punctuation is dropped.
+export function briefDefinition(text, max = 180, maxSentences = 2) {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const strip = (s) => s.replace(/[\s.,;:]+$/, '');
 
-  let depth = 0;
+  // Split into sentences.
+  const sentences = [];
+  let depth = 0, start = 0;
   for (let i = 0; i < t.length; i++) {
     const c = t[i];
     if (c === '(') depth++;
     else if (c === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && i >= 12 &&
-      (c === '.' && t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? ''))) {
-      t = t.slice(0, i);
-      break;
-    }
+    else if (depth === 0 && c === '.' && i - start >= 12 &&
+      t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? '')) {
+      sentences.push(t.slice(start, i + 1));
+    start = i + 2;
+      }
   }
+  sentences.push(t.slice(start));
 
-  t = t.replace(/[\s.,;:]+$/, '');
-  if (t.length <= max) return t;
+  // Greedily add sentences while they still fit.
+  let out = '';
+  for (const s of sentences.slice(0, maxSentences)) {
+    const next = out ? `${out} ${s}` : s;
+    if (strip(next).length > max) break;
+    out = next;
+  }
+  if (out) return strip(out);
 
-  const cut = t.slice(0, max - 1);
+  // First sentence alone exceeds the cap: cut at a word boundary.
+  const first = strip(sentences[0]);
+  if (first.length <= max) return first;
+  const cut = first.slice(0, max - 1);
   const sp = cut.lastIndexOf(' ');
-  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s.,;:]+$/, '') + '\u2026';
+  return strip(sp > max * 0.6 ? cut.slice(0, sp) : cut) + '\u2026';
 }

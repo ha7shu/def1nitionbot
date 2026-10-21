@@ -3,7 +3,8 @@ import { readCache, writeCache } from './cache.js';
 
 // Bump the prefix whenever the message format or limits change, so rows cached
 // in the old format are ignored (they simply expire / stay unused).
-const CACHE_VERSION = 'v4';
+// v5: briefDefinition now keeps up to two sentences within the cap.
+const CACHE_VERSION = 'v5';
 
 // Cache-first lookup. `onMiss` fires right before network calls start
 // (used to show the typing indicator only when the user will actually wait).
