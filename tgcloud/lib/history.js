@@ -54,10 +54,9 @@ export async function getFirstSeen(chatId) {
   return row ? row.firstSeen : null;
 }
 
-// Deletes this chat's whole history; returns how many words were removed.
+// Deletes this chat's whole history atomically; returns how many words were removed.
 // (The shared lookup cache is not per-user and is left alone.)
 export async function clearHistory(chatId) {
-  const n = await countEntries(chatId);
-  if (n) await db.delete(history).where(eq(history.chatId, chatId)).run();
-  return n;
+  const res = await db.delete(history).where(eq(history.chatId, chatId)).run();
+  return res?.rowsAffected ?? 0;
 }

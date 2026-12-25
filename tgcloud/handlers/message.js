@@ -64,13 +64,13 @@ async function handleCommand(message, text) {
   const chatId = message.chat.id;
 
   // "/pdf", "/pdf@MyBot", "/pdf extra args" -> command "pdf"
-  const [head] = text.split(/\s+/);
+  const [head, arg] = text.split(/\s+/);
   const [cmdRaw, target] = head.slice(1).split('@');
   const bot = await botUsername();
   if (target && target.toLowerCase() !== bot) return; // addressed to another bot
 
   switch (cmdRaw.toLowerCase()) {
-    case 'start':  return say(chatId, startText(bot));
+    case 'start':  return say(chatId, arg === 'help' ? helpText(bot) : startText(bot));
     case 'help':   return say(chatId, helpText(bot));
     case 'pdf':    return exportPdf(chatId);
     case 'recent': return showRecent(chatId);

@@ -21,6 +21,8 @@ const W = [
 ];
 
 const WINANSI = { '€':0x80,'…':0x85,'‘':0x91,'’':0x92,'“':0x93,'”':0x94,'•':0x95,'–':0x96,'—':0x97,'™':0x99 };
+// Helvetica advance widths for the mapped WinAnsi bytes above (units per 1000 em).
+const WINANSI_W = { 0x80:556, 0x85:1000, 0x91:222, 0x92:222, 0x93:333, 0x94:333, 0x95:350, 0x96:556, 0x97:1000, 0x99:1000 };
 
 function clean(text) {
   let out = '';
@@ -37,7 +39,8 @@ function clean(text) {
 
 const charW = (ch) => {
   const c = ch.charCodeAt(0);
-  return ((c >= 32 && c <= 126) ? W[c - 32] : 556) * FONT / 1000;
+  const w = (c >= 32 && c <= 126) ? W[c - 32] : (WINANSI_W[c] ?? 556);
+  return w * FONT / 1000;
 };
 const strW = (s) => [...s].reduce((a, ch) => a + charW(ch), 0);
 
@@ -59,7 +62,7 @@ function wrap(text, maxW) {
     else { push(); line = word; }
   }
   push();
-  if (!lines.length) return ['\u2014'];
+  if (!lines.length) return [clean('\u2014')];
   if (lines.length <= MAX_LINES) return lines;
   const cut = lines.slice(0, MAX_LINES); // absurdly long cell: show an ellipsis, not a silent cut
   cut[MAX_LINES - 1] = cut[MAX_LINES - 1].slice(0, -3) + '...';
@@ -111,7 +114,7 @@ export function buildWordsPdf(entries) {
     y = PAGE_H - MARGIN_TOP;
     if (first) {
       const title = clean('Word Wise \u2014 Your Words');
-      const tw = strW(title) * (18 / FONT) * 1.07;
+      const tw = strW(title) * (18 / FONT);
       text('F2', 18, '0 0 0', (PAGE_W - tw) / 2, y - 18, title);
       y -= 22 + 6 + 0.2 * 72; // reportlab Title leading + spaceAfter, then the 0.2in spacer
     }

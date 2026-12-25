@@ -11,7 +11,7 @@ async function withRetry(fn) {
   } catch (e) {
     if (e instanceof BotApiError && e.code === 429) {
       const wait = Number(e.parameters?.retry_after ?? 1);
-      if (wait <= MAX_RETRY_AFTER_S) {
+      if (wait >= 0 && wait <= MAX_RETRY_AFTER_S) {
         console.warn(`429 from ${e.method}; retrying after ${wait}s`);
         await sleep(wait * 1000);
         return await fn();
@@ -22,10 +22,16 @@ async function withRetry(fn) {
 }
 
 // Safety net: Telegram rejects text over 4096 chars, so clip rather than send nothing.
-const clip = (text) => (text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS - 1)}\u2026` : text);
+// Strip any trailing lone high surrogate so slicing never breaks a UTF-16 pair.
+export const clip = (text) => {
+  const s = String(text);
+  return s.length > MAX_TEXT_CHARS
+    ? `${s.slice(0, MAX_TEXT_CHARS - 1).replace(/[\uD800-\uDBFF]$/, '')}\u2026`
+    : s;
+};
 
 export const say = (chatId, text, extra = {}) =>
-  withRetry(() => api.sendMessage({ chat_id: chatId, text: clip(String(text)), ...extra }));
+  withRetry(() => api.sendMessage({ chat_id: chatId, text: clip(text), ...extra }));
 
 // Send Markdown; if Telegram can't parse it, resend as plain text so the
 // user still gets their definition.

@@ -1,6 +1,7 @@
 import { api, BotApiError } from 'sdk';
 import { lookupWord } from '../lib/lookup.js';
-import { normalizeInput, shorten, withTimeout } from '../lib/util.js';
+import { clip } from '../lib/telegram.js';
+import { normalizeInput, shorten, toPlain, withTimeout } from '../lib/util.js';
 
 // Inline mode: the user types "@MyBot ephemeral" in any chat, sees one result
 // card (word + short definition) and taps it to send the full compact entry.
@@ -48,7 +49,7 @@ async function buildAnswer(raw) {
       id: 'def', // one result per query; the chosen word is read from `query`
       title: info.word,
       description: shorten(info.definition, 120),
-      input_message_content: { message_text: info.text, parse_mode: 'Markdown' },
+      input_message_content: { message_text: clip(info.text), parse_mode: 'Markdown' },
     }],
     cache_time: CACHE_OK_S,
   };
@@ -56,11 +57,34 @@ async function buildAnswer(raw) {
 
 export default async function (inlineQuery) {
   const answer = await buildAnswer(inlineQuery.query);
+  const send = (payload) =>
+    api.answerInlineQuery({ inline_query_id: inlineQuery.id, is_personal: false, ...payload });
   try {
-    await api.answerInlineQuery({ inline_query_id: inlineQuery.id, is_personal: false, ...answer });
+    await send(answer);
   } catch (e) {
-    // Typically "query is too old": the user already kept typing. Nothing to do.
     if (e instanceof BotApiError && e.code === 400) {
+      // If Telegram rejected the Markdown, retry once as plain text so the user still gets a card.
+      if (answer.results.length && /parse entities/i.test(e.description || '')) {
+        console.warn(`Inline Markdown rejected (${e.description}); resending as plain text`);
+        const plain = {
+          ...answer,
+          results: answer.results.map((r) => ({
+            ...r,
+            input_message_content: { message_text: clip(toPlain(r.input_message_content.message_text)) },
+          })),
+        };
+        try {
+          await send(plain);
+        } catch (retryErr) {
+          if (retryErr instanceof BotApiError && retryErr.code === 400) {
+            console.warn(`answerInlineQuery retry rejected: ${retryErr.description}`);
+            return;
+          }
+          throw retryErr;
+        }
+        return;
+      }
+      // Typically "query is too old": the user already kept typing. Nothing to do.
       console.warn(`answerInlineQuery rejected: ${e.description}`);
       return;
     }

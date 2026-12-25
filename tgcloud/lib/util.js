@@ -25,7 +25,8 @@ const EDGE_PUNCT = /^[\s"'\u201C\u201D\u2018\u2019`([{<.,;:!?\u00BF\u00A1*_~-]+|
 // "define ephemeral?" -> ephemeral. Returns { ok, word } or { ok: false, reason }.
 export function normalizeInput(raw) {
   let t = String(raw ?? '').trim();
-  t = t.replace(PREFIX, '').replace(EDGE_PUNCT, '');
+  // Strip outer punctuation first so inputs like '"define ephemeral"?' still match PREFIX.
+  t = t.replace(EDGE_PUNCT, '').replace(PREFIX, '').replace(EDGE_PUNCT, '');
   if (!t || !/\p{L}/u.test(t) || /\s/.test(t)) return { ok: false, reason: 'format' };
   if (t.length > MAX_WORD_LENGTH) return { ok: false, reason: 'long' };
   return { ok: true, word: t };
@@ -40,7 +41,9 @@ export function toPlain(md) {
 // Collapse whitespace and clip to `max` characters, ending with an ellipsis.
 export function shorten(text, max) {
   const t = String(text ?? '').replace(/\s+/g, ' ').trim();
-  return t.length > max ? t.slice(0, max - 1).trimEnd() + '\u2026' : t;
+  return t.length > max
+    ? t.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '\u2026'
+    : t;
 }
 
 // Telegram limits callback_data to 64 BYTES (not characters).
@@ -89,7 +92,7 @@ export function briefDefinition(text, max = 180, maxSentences = 2) {
   // First sentence alone exceeds the cap: cut at a word boundary.
   const first = strip(sentences[0]);
   if (first.length <= max) return first;
-  const cut = first.slice(0, max - 1);
+  const cut = first.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '');
   const sp = cut.lastIndexOf(' ');
   return strip(sp > max * 0.6 ? cut.slice(0, sp) : cut) + '\u2026';
 }

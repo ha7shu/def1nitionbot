@@ -1,7 +1,11 @@
+import { BotApiError } from 'sdk';
 import { clearHistory } from '../lib/history.js';
 import { answerCallback, editMessage } from '../lib/telegram.js';
 import { answerWord } from '../lib/respond.js';
 import { normalizeInput } from '../lib/util.js';
+
+const isNotModified = (e) =>
+  e instanceof BotApiError && e.code === 400 && /message is not modified/i.test(e.description || '');
 
 // Button presses:
 //   "retry:<word>"                  -> the "Try again" button on lookup errors
@@ -24,6 +28,8 @@ async function handleRetry(cq, rawWord) {
     // Replace the error text (this also removes its button, so it can't be spammed).
     if (messageId) await editMessage(chatId, messageId, `Trying "${parsed.word}" again\u2026`);
   } catch (e) {
+    // A concurrent tap already transitioned this message to "Trying ... again".
+    if (isNotModified(e)) return;
     console.warn('editMessage failed', e);
   }
   return answerWord(chatId, parsed.word);
@@ -41,11 +47,20 @@ async function handleClear(cq, data) {
   if (String(cq.from?.id) !== ownerId) {
     return answerCallback(cq.id, { text: 'Only the person who sent /clear can use these buttons.', show_alert: true });
   }
+  if (choice !== 'yes' && choice !== 'no') return answerCallback(cq.id);
 
   await answerCallback(cq.id);
 
   let text;
   if (choice === 'yes') {
+    try {
+      await editMessage(chatId, messageId, 'Clearing your history\u2026');
+    } catch (e) {
+      // Another concurrent confirmation tap already started clearing.
+      if (isNotModified(e)) return;
+      console.warn('editMessage failed', e);
+    }
+
     try {
       const n = await clearHistory(chatId);
       text = n
