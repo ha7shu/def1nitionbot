@@ -21,6 +21,8 @@ const helpText = (bot) =>
   '/stats - how many words you have looked up\n' +
   '/clear - delete your whole history (asks first)';
 
+const ANON_BOT_ID = 1087968824; // Telegram's @GroupAnonymousBot sender id
+
 const NOT_A_WORD = 'Please send a single English word.';
 const TOO_LONG = "That's too long to be a word. Please send a single English word.";
 const NO_WORDS_YET = "You haven't looked up any words yet";
@@ -75,7 +77,7 @@ async function handleCommand(message, text) {
     case 'pdf':    return exportPdf(chatId);
     case 'recent': return showRecent(chatId);
     case 'stats':  return showStats(chatId);
-    case 'clear':  return askClear(chatId, message.from?.id ?? 0);
+    case 'clear':  return askClear(chatId, message);
     default:       return; // unknown commands are ignored
   }
 }
@@ -117,17 +119,23 @@ async function showStats(chatId) {
   return say(chatId, `You've looked up ${plural(total, 'word', 'words')}${since}.`);
 }
 
-// Confirmation buttons carry the asker's user id, so in a group only the
-// person who sent /clear can confirm it (see handlers/callback_query.js).
-async function askClear(chatId, userId) {
+// Confirmation buttons carry the asker's user id (or "anon" for anonymous
+// group admins / channel posts), so in a group only the asker or an admin
+// can confirm it (see handlers/callback_query.js).
+async function askClear(chatId, message) {
   const n = await countEntries(chatId);
   if (!n) return say(chatId, 'Your history is already empty.');
+
+  const isAnon = !message.from?.id
+    || message.from.id === ANON_BOT_ID
+    || message.sender_chat?.id === chatId;
+  const owner = isAnon ? 'anon' : String(message.from.id);
 
   return say(chatId,
     `This will permanently delete all ${plural(n, 'word', 'words')} from your history. ` +
     'Your /pdf export will be empty afterwards.\n\nAre you sure?',
     { reply_markup: { inline_keyboard: [[
-      { text: 'Yes, delete everything', callback_data: `clear:yes:${userId}` },
-      { text: 'Cancel', callback_data: `clear:no:${userId}` },
+      { text: 'Yes, delete everything', callback_data: `clear:yes:${owner}` },
+      { text: 'Cancel', callback_data: `clear:no:${owner}` },
     ]] } });
 }

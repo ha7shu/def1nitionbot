@@ -1,6 +1,7 @@
 import { fetch } from 'sdk';
 import {
-  withTimeout, sleep, briefDefinition, MAX_SYNONYMS, MAX_ANTONYMS,
+  withTimeout, sleep, briefDefinition, escapeHtml,
+  MAX_DEFINITION_CHARS, MAX_SYNONYMS, MAX_ANTONYMS,
 } from './util.js';
 
 // --- Tunables ---------------------------------------------------------------
@@ -11,21 +12,28 @@ const REQUEST_TIMEOUT_MS = 3500;        // fail fast; the hedge covers a slow pr
 const HEDGE_DELAY_MS = 1000;            // start the 2nd provider if the 1st is this slow
 
 const MAX_MEANINGS = 2;                 // parts of speech shown (one short definition each)
-const MAX_DEFINITION_CHARS = 240;
 const MAX_EXAMPLE_CHARS = 120;          // longer examples are skipped rather than cut mid-sentence
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WordWiseDefinitionBot/1.0)' };
 
 export class DictionaryServiceUnavailable extends Error { }
 
-// Escape the special characters of Telegram's legacy "Markdown" parse mode.
-export function escapeMd(text) {
-  return String(text).replace(/([_*`\[])/g, '\\$1');
+// Deduplicate case-insensitively (preserving first-seen casing) and optionally drop the headword.
+function uniqCi(arr, exclude = '') {
+  const seen = new Set();
+  if (exclude) seen.add(exclude.toLowerCase());
+  const out = [];
+  for (const item of arr || []) {
+    if (typeof item !== 'string') continue;
+    const s = item.trim();
+    if (!s) continue;
+    const key = s.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(s);
+  }
+  return out;
 }
-
-const uniq = (arr) => [...new Set(arr)];
-const wordList = (arr) =>
-  uniq((arr || []).filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim()));
 
 // --- HTTP -------------------------------------------------------------------
 // The sdk's fetch has no documented timeout option, so timeouts use withTimeout().
@@ -76,8 +84,8 @@ async function fetchFreeDictionaryApi(word) {
     meanings.push({
       partOfSpeech: e.partOfSpeech || '',
       definitions,
-      synonyms: wordList([...senses.flatMap((s) => s.synonyms || []), ...(e.synonyms || [])]),
-      antonyms: wordList([...senses.flatMap((s) => s.antonyms || []), ...(e.antonyms || [])]),
+      synonyms: uniqCi([...senses.flatMap((s) => s.synonyms || []), ...(e.synonyms || [])]),
+      antonyms: uniqCi([...senses.flatMap((s) => s.antonyms || []), ...(e.antonyms || [])]),
     });
   }
   if (!meanings.length) return null;
@@ -103,8 +111,8 @@ async function fetchDictionaryApiDev(word) {
     return {
       partOfSpeech: m.partOfSpeech || '',
       definitions: defs.map((d) => ({ definition: d.definition, example: d.example || null })),
-      synonyms: wordList([...(m.synonyms || []), ...defs.flatMap((d) => d.synonyms || [])]),
-      antonyms: wordList([...(m.antonyms || []), ...defs.flatMap((d) => d.antonyms || [])]),
+      synonyms: uniqCi([...(m.synonyms || []), ...defs.flatMap((d) => d.synonyms || [])]),
+      antonyms: uniqCi([...(m.antonyms || []), ...defs.flatMap((d) => d.antonyms || [])]),
     };
   })).filter((m) => m.definitions.length);
 
@@ -190,7 +198,7 @@ function mergeByPartOfSpeech(meanings) {
     }
   }
   return [...byPos.values()].map((m) => ({
-    ...m, synonyms: uniq(m.synonyms), antonyms: uniq(m.antonyms),
+    ...m, synonyms: uniqCi(m.synonyms), antonyms: uniqCi(m.antonyms),
   }));
 }
 
@@ -198,28 +206,30 @@ function formatMeaning(m) {
   const d = m.definitions[0];
   const definition = briefDefinition(d.definition, MAX_DEFINITION_CHARS);
   const lines = [m.partOfSpeech
-    ? `*${escapeMd(m.partOfSpeech)}* \u2014 ${escapeMd(definition)}`
-    : escapeMd(definition)];
+    ? `<b>${escapeHtml(m.partOfSpeech)}</b> \u2014 ${escapeHtml(definition)}`
+    : escapeHtml(definition)];
 
   const example = typeof d.example === 'string' ? d.example.replace(/\s+/g, ' ').trim() : '';
-  if (example && example.length <= MAX_EXAMPLE_CHARS) lines.push(`e.g. "${escapeMd(example)}"`);
+  if (example && example.length <= MAX_EXAMPLE_CHARS) lines.push(`e.g. "${escapeHtml(example)}"`);
 
   return { text: lines.join('\n'), definition, synonyms: m.synonyms, antonyms: m.antonyms };
 }
 
 // Compact card: headword + pronunciation, one short definition per part of
-// speech, then a single merged synonyms / antonyms line.
+// speech, then a single merged synonyms / antonyms line (collecting across all
+// merged parts of speech so extras from a 3rd POS are still surfaced).
 function formatEntry(entry) {
-  const blocks = mergeByPartOfSpeech(entry.meanings).slice(0, MAX_MEANINGS).map(formatMeaning);
-  const synonyms = uniq(blocks.flatMap((b) => b.synonyms)).slice(0, MAX_SYNONYMS);
-  const antonyms = uniq(blocks.flatMap((b) => b.antonyms)).slice(0, MAX_ANTONYMS);
-
   const word = String(entry.word ?? '').trim();
   const phonetic = typeof entry.phonetic === 'string' ? entry.phonetic.trim() : '';
-  const bold = (list) => list.map((s) => `*${escapeMd(s)}*`).join(', ');
+  const merged = mergeByPartOfSpeech(entry.meanings);
+  const blocks = merged.slice(0, MAX_MEANINGS).map(formatMeaning);
+  const synonyms = uniqCi(merged.flatMap((m) => m.synonyms), word).slice(0, MAX_SYNONYMS);
+  const antonyms = uniqCi(merged.flatMap((m) => m.antonyms), word).slice(0, MAX_ANTONYMS);
+
+  const bold = (list) => list.map((s) => `<b>${escapeHtml(s)}</b>`).join(', ');
   const head = phonetic
-    ? `*${escapeMd(word)}* _${escapeMd(phonetic)}_`
-    : `*${escapeMd(word)}*`;
+    ? `<b>${escapeHtml(word)}</b> <i>${escapeHtml(phonetic)}</i>`
+    : `<b>${escapeHtml(word)}</b>`;
 
   const sections = [head, blocks.map((b) => b.text).join('\n')];
   const extras = [];
@@ -248,7 +258,7 @@ export async function getWordInfo(word) {
 
   if (definitive) {
     return {
-      text: `Sorry, I couldn't find a definition for *${escapeMd(word)}*.`,
+      text: `Sorry, I couldn't find a definition for <b>${escapeHtml(word)}</b>.`,
       word: null, definition: null, synonyms: [], antonyms: []
     };
   }

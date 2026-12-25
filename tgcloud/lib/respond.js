@@ -1,7 +1,7 @@
 import { DictionaryServiceUnavailable } from './dictionary.js';
 import { lookupWord } from './lookup.js';
 import { recordLookup } from './history.js';
-import { say, sayMarkdown, showTyping } from './telegram.js';
+import { say, sayHtml, showTyping } from './telegram.js';
 import { utf8Length } from './util.js';
 
 const MAX_CALLBACK_BYTES = 64;
@@ -34,7 +34,7 @@ export async function answerWord(chatId, word) {
     return say(chatId, `Something went wrong looking that up. ${hint}`, extra);
   }
 
-  await sayMarkdown(chatId, info.text);
+  await sayHtml(chatId, info.text);
 
   if (info.word && info.definition) {
     try {

@@ -1,4 +1,4 @@
-import { BotApiError } from 'sdk';
+import { api, BotApiError } from 'sdk';
 import { clearHistory } from '../lib/history.js';
 import { answerCallback, editMessage } from '../lib/telegram.js';
 import { answerWord } from '../lib/respond.js';
@@ -43,8 +43,22 @@ async function handleClear(cq, data) {
     return answerCallback(cq.id, { text: 'This button has expired. Send /clear again.', show_alert: true });
   }
 
-  // In a group chat anyone can press a button; only the asker may confirm.
-  if (String(cq.from?.id) !== ownerId) {
+  // In a group chat anyone can press a button; only the asker (or any group
+  // admin when /clear was sent anonymously) may confirm.
+  if (ownerId === 'anon') {
+    let isAdmin = false;
+    try {
+      if (cq.from?.id) {
+        const member = await api.getChatMember({ chat_id: chatId, user_id: cq.from.id });
+        isAdmin = member?.status === 'creator' || member?.status === 'administrator';
+      }
+    } catch (e) {
+      console.warn('getChatMember failed', e);
+    }
+    if (!isAdmin) {
+      return answerCallback(cq.id, { text: 'Only a group admin can use these buttons.', show_alert: true });
+    }
+  } else if (String(cq.from?.id) !== ownerId) {
     return answerCallback(cq.id, { text: 'Only the person who sent /clear can use these buttons.', show_alert: true });
   }
   if (choice !== 'yes' && choice !== 'no') return answerCallback(cq.id);

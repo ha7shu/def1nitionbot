@@ -3,8 +3,8 @@ import { readCache, writeCache } from './cache.js';
 
 // Bump the prefix whenever the message format or limits change, so rows cached
 // in the old format are ignored (they simply expire / stay unused).
-// v5: briefDefinition now keeps up to two sentences within the cap.
-const CACHE_VERSION = 'v5';
+// v6: switched from legacy Markdown to HTML, case-insensitive syn/ant dedup, all-POS syn/ant.
+const CACHE_VERSION = 'v6';
 
 // Cache-first lookup. `onMiss` fires right before network calls start
 // (used to show the typing indicator only when the user will actually wait).
@@ -25,7 +25,6 @@ export async function lookupWord(word, { onMiss } = {}) {
       definition: cached.definition,
       synonyms: cached.synonyms,
       antonyms: cached.antonyms,
-      cached: true,
     };
   }
 
@@ -35,5 +34,5 @@ export async function lookupWord(word, { onMiss } = {}) {
   if (info.word && info.definition) {
     try { await writeCache(key, info); } catch (e) { console.warn('Cache write failed', e); }
   }
-  return { ...info, cached: false };
+  return info;
 }

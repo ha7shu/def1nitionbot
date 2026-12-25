@@ -1,8 +1,9 @@
 // Small pure helpers shared across modules (no SDK imports, easy to test).
 
-export const MAX_WORD_LENGTH = 45;
+const MAX_WORD_LENGTH = 45;
 
-// Shared by dictionary.js (what the card shows) and history.js (what is stored).
+// Shared by dictionary.js (what the card shows), util.js, and history.js (what is stored).
+export const MAX_DEFINITION_CHARS = 240;
 export const MAX_SYNONYMS = 4;
 export const MAX_ANTONYMS = 4;
 
@@ -21,21 +22,36 @@ export function withTimeout(promise, ms) {
 
 const PREFIX = /^(?:define|definition of|meaning of)[\s:]+(?=\S)/i;
 const EDGE_PUNCT = /^[\s"'\u201C\u201D\u2018\u2019`([{<.,;:!?\u00BF\u00A1*_~-]+|[\s"'\u201C\u201D\u2018\u2019`)\]}>.,;:!?*_~-]+$/g;
+const LOOKS_LIKE_URL_OR_CMD = /^(?:\/|www\.|https?:\/\/)|:\/\/|@/i;
 
 // "define ephemeral?" -> ephemeral. Returns { ok, word } or { ok: false, reason }.
 export function normalizeInput(raw) {
   let t = String(raw ?? '').trim();
   // Strip outer punctuation first so inputs like '"define ephemeral"?' still match PREFIX.
   t = t.replace(EDGE_PUNCT, '').replace(PREFIX, '').replace(EDGE_PUNCT, '');
-  if (!t || !/\p{L}/u.test(t) || /\s/.test(t)) return { ok: false, reason: 'format' };
+  if (!t || !/\p{L}/u.test(t) || /\s/.test(t) || LOOKS_LIKE_URL_OR_CMD.test(t)) {
+    return { ok: false, reason: 'format' };
+  }
   if (t.length > MAX_WORD_LENGTH) return { ok: false, reason: 'long' };
   return { ok: true, word: t };
 }
 
-// Turn our legacy-Markdown message into plain text: drop *bold*/_italic_
-// markers and unescape \_ \* \` \[ .  Used when Telegram rejects the Markdown.
-export function toPlain(md) {
-  return String(md).replace(/\\([_*`\[])|[*_]/g, (_, escaped) => escaped ?? '');
+// Escape text for Telegram's HTML parse mode.
+export function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// Turn our HTML message into plain text (strip tags and decode entities).
+// Used when Telegram rejects formatted markup.
+export function toPlain(html) {
+  return String(html)
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(lt|gt|amp);/g, (_, entity) => (
+      entity === 'lt' ? '<' : entity === 'gt' ? '>' : '&'
+    ));
 }
 
 // Collapse whitespace and clip to `max` characters, ending with an ellipsis.
@@ -56,12 +72,14 @@ export function utf8Length(s) {
   return n;
 }
 
+const ABBREVIATIONS = /(?:^|[\s(])(?:mr|mrs|ms|dr|prof|st|jr|sr|vs|etc|esp|approx|fig|vol|ch|pp?|e\.g|i\.e|cf|[a-z](?:\.[a-z])*)\.$/i;
+
 // Brief definition: keeps whole sentences while they fit under `max` characters
 // (at most `maxSentences`). Sentence ends are ". " followed by a capital letter,
-// ignoring anything inside parentheses, so abbreviations like "e.g." are safe.
+// ignoring anything inside parentheses and common abbreviations (e.g., U.S., Dr.).
 // If even the first sentence is too long, it is cut at a word boundary with an
 // ellipsis. Trailing punctuation is dropped.
-export function briefDefinition(text, max = 180, maxSentences = 2) {
+export function briefDefinition(text, max = MAX_DEFINITION_CHARS, maxSentences = 2) {
   const t = String(text ?? '').replace(/\s+/g, ' ').trim();
   const strip = (s) => s.replace(/[\s.,;:]+$/, '');
 
@@ -73,10 +91,11 @@ export function briefDefinition(text, max = 180, maxSentences = 2) {
     if (c === '(') depth++;
     else if (c === ')') depth = Math.max(0, depth - 1);
     else if (depth === 0 && c === '.' && i - start >= 12 &&
-      t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? '')) {
+      t[i + 1] === ' ' && /[A-Z]/.test(t[i + 2] ?? '') &&
+      !ABBREVIATIONS.test(t.slice(start, i + 1))) {
       sentences.push(t.slice(start, i + 1));
-    start = i + 2;
-      }
+      start = i + 2;
+    }
   }
   sentences.push(t.slice(start));
 

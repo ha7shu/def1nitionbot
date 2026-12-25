@@ -29,7 +29,7 @@ async function buildAnswer(raw) {
   if (!parsed.ok) {
     return hint(parsed.reason === 'long' ? 'Too long for a word' : 'Send a single English word');
   }
-  if ([...parsed.word].length < MIN_CHARS) return hint('Keep typing\u2026', 0);
+  if ([...parsed.word].length < MIN_CHARS) return hint('Keep typing\u2026', CACHE_HINT_S);
 
   let info;
   try {
@@ -49,7 +49,7 @@ async function buildAnswer(raw) {
       id: 'def', // one result per query; the chosen word is read from `query`
       title: info.word,
       description: shorten(info.definition, 120),
-      input_message_content: { message_text: clip(info.text), parse_mode: 'Markdown' },
+      input_message_content: { message_text: clip(info.text), parse_mode: 'HTML' },
     }],
     cache_time: CACHE_OK_S,
   };
@@ -63,9 +63,9 @@ export default async function (inlineQuery) {
     await send(answer);
   } catch (e) {
     if (e instanceof BotApiError && e.code === 400) {
-      // If Telegram rejected the Markdown, retry once as plain text so the user still gets a card.
+      // If Telegram rejected the HTML, retry once as plain text so the user still gets a card.
       if (answer.results.length && /parse entities/i.test(e.description || '')) {
-        console.warn(`Inline Markdown rejected (${e.description}); resending as plain text`);
+        console.warn(`Inline HTML rejected (${e.description}); resending as plain text`);
         const plain = {
           ...answer,
           results: answer.results.map((r) => ({

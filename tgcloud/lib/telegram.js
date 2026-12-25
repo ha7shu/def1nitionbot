@@ -33,14 +33,14 @@ export const clip = (text) => {
 export const say = (chatId, text, extra = {}) =>
   withRetry(() => api.sendMessage({ chat_id: chatId, text: clip(text), ...extra }));
 
-// Send Markdown; if Telegram can't parse it, resend as plain text so the
+// Send HTML; if Telegram can't parse it, resend as plain text so the
 // user still gets their definition.
-export async function sayMarkdown(chatId, text) {
+export async function sayHtml(chatId, text) {
   try {
-    return await say(chatId, text, { parse_mode: 'Markdown' });
+    return await say(chatId, text, { parse_mode: 'HTML' });
   } catch (e) {
     if (e instanceof BotApiError && e.code === 400 && /parse entities/i.test(e.description || '')) {
-      console.warn(`Markdown rejected (${e.description}); resending as plain text`);
+      console.warn(`HTML rejected (${e.description}); resending as plain text`);
       return await say(chatId, toPlain(text));
     }
     throw e;

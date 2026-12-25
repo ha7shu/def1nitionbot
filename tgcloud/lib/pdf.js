@@ -42,23 +42,23 @@ const charW = (ch) => {
   const w = (c >= 32 && c <= 126) ? W[c - 32] : (WINANSI_W[c] ?? 556);
   return w * FONT / 1000;
 };
-const strW = (s) => [...s].reduce((a, ch) => a + charW(ch), 0);
+const strW = (s, scale = 1) => [...s].reduce((a, ch) => a + charW(ch), 0) * scale;
 
-function wrap(text, maxW) {
+function wrap(text, maxW, scale = 1) {
   const lines = [];
   let line = '';
   const push = () => { if (line) lines.push(line); line = ''; };
   for (let word of clean(text).split(/ +/).filter(Boolean)) {
     // break words wider than the column
-    while (strW(word) > maxW) {
+    while (strW(word, scale) > maxW) {
       let i = 1;
-      while (i < word.length && strW(word.slice(0, i + 1)) <= maxW) i++;
+      while (i < word.length && strW(word.slice(0, i + 1), scale) <= maxW) i++;
       push();
       lines.push(word.slice(0, i));
       word = word.slice(i);
     }
     const candidate = line ? line + ' ' + word : word;
-    if (strW(candidate) <= maxW) line = candidate;
+    if (strW(candidate, scale) <= maxW) line = candidate;
     else { push(); line = word; }
   }
   push();
@@ -71,6 +71,7 @@ function wrap(text, maxW) {
 
 const esc = (s) => s.replace(/([\\()])/g, '\\$1');
 const num = (n) => n.toFixed(2);
+const BOLD_SCALE = 1.06; // Helvetica-Bold glyphs are slightly wider than regular Helvetica
 
 export function buildWordsPdf(entries) {
   const innerW = COLS.map((c) => c - 2 * PAD);
@@ -83,9 +84,9 @@ export function buildWordsPdf(entries) {
   const text = (font, size, rgb, x, yy, s) =>
     ops.push(`BT /${font} ${size} Tf ${rgb} rg ${num(x)} ${num(yy)} Td (${esc(s)}) Tj ET`);
 
-  // Wrap every cell and work out the row height.
+  // Wrap every cell and work out the row height (word column is rendered bold).
   const measureRow = (cells, header) => {
-    const lines = cells.map((c, i) => (header ? [c] : wrap(c, innerW[i])));
+    const lines = cells.map((c, i) => (header ? [c] : wrap(c, innerW[i], i === 0 ? BOLD_SCALE : 1)));
     const h = Math.max(...lines.map((l) => l.length)) * LEADING + 2 * PAD - (LEADING - FONT);
     return { lines, h };
   };
@@ -98,8 +99,9 @@ export function buildWordsPdf(entries) {
       if (header) rect(x, y - h, COLS[i], h, '0.173 0.243 0.314');
       else if (shaded) rect(x, y - h, COLS[i], h, '0.961 0.961 0.961');
       box(x, y - h, COLS[i], h);
+      const isBold = header || i === 0;
       ls.forEach((l, k) => {
-        text(header ? 'F2' : 'F1', header ? 10 : FONT,
+        text(isBold ? 'F2' : 'F1', header ? 10 : FONT,
              header ? '1 1 1' : '0 0 0',
              x + PAD, y - PAD - FONT - k * LEADING, l);
       });
@@ -108,15 +110,22 @@ export function buildWordsPdf(entries) {
     y -= h;
   };
 
+  const dateLabel = new Date().toISOString().slice(0, 10);
+  const countLabel = `${entries.length} ${entries.length === 1 ? 'word' : 'words'}`;
+
   function newPage(first = false) {
     if (ops.length) pages.push(ops.join('\n'));
     ops = [];
     y = PAGE_H - MARGIN_TOP;
     if (first) {
       const title = clean('Word Wise \u2014 Your Words');
-      const tw = strW(title) * (18 / FONT);
+      const tw = strW(title, BOLD_SCALE) * (18 / FONT);
       text('F2', 18, '0 0 0', (PAGE_W - tw) / 2, y - 18, title);
-      y -= 22 + 6 + 0.2 * 72; // reportlab Title leading + spaceAfter, then the 0.2in spacer
+      y -= 24;
+      const subtitle = clean(`Exported ${dateLabel} \u00B7 ${countLabel}`);
+      const sw = strW(subtitle);
+      text('F1', FONT, '0.4 0.4 0.4', (PAGE_W - sw) / 2, y - FONT, subtitle);
+      y -= FONT + 14;
     }
     placeRow(HEADERS, true, false);
   }
@@ -131,6 +140,14 @@ export function buildWordsPdf(entries) {
     ], false, i % 2 === 1);
   });
   pages.push(ops.join('\n'));
+
+  // Stamp centered page numbers in the bottom margin now that the total is known.
+  const totalPages = pages.length;
+  for (let i = 0; i < totalPages; i++) {
+    const label = `Page ${i + 1} of ${totalPages}`;
+    const lw = strW(label) * (8 / FONT);
+    pages[i] += `\nBT /F1 8 Tf 0.45 0.45 0.45 rg ${num((PAGE_W - lw) / 2)} ${num(MARGIN_BOTTOM / 2 - 4)} Td (${esc(label)}) Tj ET`;
+  }
 
   // ---- serialize (every char is <= 0xFF, so 1 char == 1 byte) ----
   const objs = [];
