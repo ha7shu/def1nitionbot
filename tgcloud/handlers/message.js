@@ -6,15 +6,16 @@ import { say, sendPdf } from '../lib/telegram.js';
 import { normalizeInput, shorten } from '../lib/util.js';
 
 const startText = (bot) =>
-  "Hi! Send me an English word and I'll give you a short definition, " +
-  'synonyms and antonyms.\n\n' +
-  `Works in any chat too: type @${bot} followed by a word.\n\n` +
+  "Hi! Send me an English word or short phrase (like 'bona fide') and I'll give you " +
+  'definitions, examples, synonyms, antonyms, and a Hindi meaning.\n\n' +
+  `Works in any chat too: type @${bot} followed by a word or phrase.\n\n` +
   "Send /pdf any time to get every word you've ever looked up as a downloadable table.\n\n" +
   'More: /recent, /stats, /clear (see /help).';
 
 const helpText = (bot) =>
-  "Just type any single English word, e.g. 'ephemeral', and I'll look it up.\n\n" +
-  `In a group, or any other chat, mention me: @${bot} ephemeral\n\n` +
+  "Send any English word or short phrase (up to 4 words), e.g. 'ephemeral', 'bona fide', " +
+  "or 'what does ephemeral mean?'.\n\n" +
+  `In a group, or any other chat, mention me: @${bot} bona fide\n\n` +
   "Send /pdf any time to get a PDF table of every word you've ever looked up " +
   '(word, definition, synonyms, antonyms).\n\n' +
   '/recent - your 10 newest words\n' +
@@ -23,8 +24,8 @@ const helpText = (bot) =>
 
 const ANON_BOT_ID = 1087968824; // Telegram's @GroupAnonymousBot sender id
 
-const NOT_A_WORD = 'Please send a single English word.';
-const TOO_LONG = "That's too long to be a word. Please send a single English word.";
+const NOT_A_WORD = 'Please send a word or short phrase (up to 4 words).';
+const TOO_LONG = "That's too long. Please send a word or short phrase (up to 4 words).";
 const NO_WORDS_YET = "You haven't looked up any words yet";
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -55,7 +56,7 @@ export default async function (message) {
     text = mention[2].trim();
   }
 
-  // "define ephemeral?" -> "ephemeral"; rejects sentences and over-long input
+  // "what does bona fide mean?" -> "bona fide"; rejects sentences and over-long input
   // before any network call.
   const parsed = normalizeInput(text);
   if (!parsed.ok) return say(chatId, parsed.reason === 'long' ? TOO_LONG : NOT_A_WORD);

@@ -1,11 +1,12 @@
 // Small pure helpers shared across modules (no SDK imports, easy to test).
 
-const MAX_WORD_LENGTH = 45;
+const MAX_WORD_LENGTH = 60;
+const MAX_QUERY_WORDS = 4;
 
 // Shared by dictionary.js (what the card shows), util.js, and history.js (what is stored).
-export const MAX_DEFINITION_CHARS = 240;
-export const MAX_SYNONYMS = 4;
-export const MAX_ANTONYMS = 4;
+export const MAX_DEFINITION_CHARS = 300;
+export const MAX_SYNONYMS = 5;
+export const MAX_ANTONYMS = 5;
 
 // setTimeout may not exist in the sandbox; degrade gracefully instead of crashing.
 export const sleep = (ms) =>
@@ -20,18 +21,25 @@ export function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-const PREFIX = /^(?:define|definition of|meaning of)[\s:]+(?=\S)/i;
+const PREFIX = /^(?:what\s+(?:does|is|are)|what's|explain|define|(?:the\s+)?(?:definition|meaning)\s+of)[\s:]+(?=\S)/i;
+const SUFFIX = /[\s]+(?:mean|meaning(?:\s+in\s+hindi)?|in\s+hindi)$/i;
 const EDGE_PUNCT = /^[\s"'\u201C\u201D\u2018\u2019`([{<.,;:!?\u00BF\u00A1*_~-]+|[\s"'\u201C\u201D\u2018\u2019`)\]}>.,;:!?*_~-]+$/g;
 const LOOKS_LIKE_URL_OR_CMD = /^(?:\/|www\.|https?:\/\/)|:\/\/|@/i;
 
-// "define ephemeral?" -> ephemeral. Returns { ok, word } or { ok: false, reason }.
+// "what does bona fide mean?" -> "bona fide". Returns { ok, word } or { ok: false, reason }.
+// Allows single words and short phrases (up to MAX_QUERY_WORDS words) so open
+// compounds and idioms like "bona fide" or "status quo" work cleanly.
 export function normalizeInput(raw) {
-  let t = String(raw ?? '').trim();
-  // Strip outer punctuation first so inputs like '"define ephemeral"?' still match PREFIX.
-  t = t.replace(EDGE_PUNCT, '').replace(PREFIX, '').replace(EDGE_PUNCT, '');
-  if (!t || !/\p{L}/u.test(t) || /\s/.test(t) || LOOKS_LIKE_URL_OR_CMD.test(t)) {
+  let t = String(raw ?? '').trim().replace(/\s+/g, ' ');
+  // Strip outer punctuation first so inputs like '"define bona fide"?' match PREFIX/SUFFIX.
+  t = t.replace(EDGE_PUNCT, '')
+    .replace(PREFIX, '').replace(PREFIX, '')
+    .replace(SUFFIX, '')
+    .replace(EDGE_PUNCT, '');
+  if (!t || !/\p{L}/u.test(t) || LOOKS_LIKE_URL_OR_CMD.test(t)) {
     return { ok: false, reason: 'format' };
   }
+  if (t.split(' ').length > MAX_QUERY_WORDS) return { ok: false, reason: 'format' };
   if (t.length > MAX_WORD_LENGTH) return { ok: false, reason: 'long' };
   return { ok: true, word: t };
 }

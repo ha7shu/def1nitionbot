@@ -21,9 +21,11 @@ export const history = table('history', {
 export const cache = table('cache', {
   key: text('key').primaryKey(),
   word: text('word').notNull(),       // headword as returned by the provider
-  body: text('body').notNull(),       // formatted Markdown message
+  body: text('body').notNull(),       // formatted HTML message (English only; Hindi appended on read)
   definition: text('definition').notNull(), // first definition (used for history)
   synonyms: json('synonyms').notNull().default([]),
   antonyms: json('antonyms').notNull().default([]),
+  hindi: text('hindi'),               // Hindi translation (nullable)
+  hindiTriedAt: integer('hindi_tried_at'), // unix s of last Hindi attempt (retry cooldown)
   cachedAt: integer('cached_at').notNull(), // unix s; entries expire after 30 days
 });

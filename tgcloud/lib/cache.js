@@ -24,6 +24,8 @@ export async function writeCache(key, info) {
     definition: info.definition,
     synonyms: info.synonyms,
     antonyms: info.antonyms,
+    hindi: info.hindi ?? null,
+    hindiTriedAt: info.hindiTriedAt ?? now,
     cachedAt: now,
   };
   await db.insert(cache)
@@ -39,4 +41,11 @@ export async function writeCache(key, info) {
       console.warn('Cache prune failed', e);
     }
   }
+}
+
+export async function updateCacheHindi(key, hindi, triedAt = nowS()) {
+  await db.update(cache)
+    .set({ hindi: hindi ?? null, hindiTriedAt: triedAt })
+    .where(eq(cache.key, key))
+    .run();
 }

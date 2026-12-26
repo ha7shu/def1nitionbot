@@ -10,6 +10,7 @@ import { normalizeInput, shorten, toPlain, withTimeout } from '../lib/util.js';
 
 const MIN_CHARS = 2;              // don't hit the dictionary for 1-letter prefixes
 const LOOKUP_TIMEOUT_MS = 7000;   // inline queries go stale quickly
+const INLINE_HINDI_TIMEOUT_MS = 1500;
 const CACHE_OK_S = 3600;          // Telegram-side cache for good answers
 const CACHE_HINT_S = 300;
 const CACHE_ERR_S = 3;
@@ -27,13 +28,16 @@ async function buildAnswer(raw) {
 
   const parsed = normalizeInput(q);
   if (!parsed.ok) {
-    return hint(parsed.reason === 'long' ? 'Too long for a word' : 'Send a single English word');
+    return hint(parsed.reason === 'long' ? 'Too long \u2014 send up to 4 words' : 'Send a word or short phrase');
   }
   if ([...parsed.word].length < MIN_CHARS) return hint('Keep typing\u2026', CACHE_HINT_S);
 
   let info;
   try {
-    info = await withTimeout(lookupWord(parsed.word), LOOKUP_TIMEOUT_MS);
+    info = await withTimeout(
+      lookupWord(parsed.word, { hindiTimeoutMs: INLINE_HINDI_TIMEOUT_MS }),
+      LOOKUP_TIMEOUT_MS,
+    );
   } catch (e) {
     console.warn(`Inline lookup failed for ${parsed.word}: ${e}`);
     return hint('Dictionary is busy \u2014 try again', CACHE_ERR_S);
@@ -43,12 +47,16 @@ async function buildAnswer(raw) {
     return hint(`No definition found for "${shorten(parsed.word, 30)}"`);
   }
 
+  const description = info.hindi
+    ? shorten(`${info.hindi} \u2014 ${info.definition}`, 120)
+    : shorten(info.definition, 120);
+
   return {
     results: [{
       type: 'article',
       id: 'def', // one result per query; the chosen word is read from `query`
       title: info.word,
-      description: shorten(info.definition, 120),
+      description,
       input_message_content: { message_text: clip(info.text), parse_mode: 'HTML' },
     }],
     cache_time: CACHE_OK_S,

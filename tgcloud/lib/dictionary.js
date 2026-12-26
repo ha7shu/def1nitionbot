@@ -1,20 +1,27 @@
 import { fetch } from 'sdk';
 import {
-  withTimeout, sleep, briefDefinition, escapeHtml,
+  withTimeout, sleep, briefDefinition, escapeHtml, normalizeInput,
   MAX_DEFINITION_CHARS, MAX_SYNONYMS, MAX_ANTONYMS,
 } from './util.js';
+import { isValidHindi } from './hindi.js';
 
 // --- Tunables ---------------------------------------------------------------
 const MAX_RETRIES = 2;                  // total attempts per provider URL
 const RETRY_BACKOFF_MS = 500;
 const RETRYABLE = new Set([502, 503, 504]);
-const REQUEST_TIMEOUT_MS = 3500;        // fail fast; the hedge covers a slow provider
+const REQUEST_TIMEOUT_MS = 4500;        // slightly higher for ?translations=true payloads
 const HEDGE_DELAY_MS = 1000;            // start the 2nd provider if the 1st is this slow
 
-const MAX_MEANINGS = 2;                 // parts of speech shown (one short definition each)
-const MAX_EXAMPLE_CHARS = 120;          // longer examples are skipped rather than cut mid-sentence
+const MAX_MEANINGS = 3;                 // parts of speech shown
+const MAX_DEFS_PRIMARY = 2;             // senses shown for the first part of speech
+const MAX_EXAMPLE_CHARS = 180;          // pick the first example fitting under this cap
+const MAX_HINDI_TERMS = 3;              // Devanagari terms shown on the bottom Hindi line
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; WordWiseDefinitionBot/1.0)' };
+
+// Matches stub / cross-reference glosses like "Alternative spelling of bona fide".
+const REDIRECT_RE = /^(?:(?:an?\s+)?(?:alternative|alt\.?|variant|non-?standard|obsolete|archaic|dated|rare|dialectal|regional|colloquial|informal|slang|eye dialect|phonetic|british|uk|u\.k\.|american|us|u\.s\.|australian|canadian|commonwealth|oxford|short|clipped|abbreviated|contracted|plural|singular|simple\s+past(?:\s+and\s+past\s+participle)?|past\s+tense|past\s+participle|present\s+participle|third[- ]person\s+singular(?:\s+simple\s+present(?:\s+indicative)?)?|comparative|superlative|inflected|inflectional?|gerund)\s+(?:(?:spelling|form|term|name|capitali[sz]ation|version|tense|participle|indicative)\s+)?of|misspelling\s+of|contraction\s+of|abbreviation\s+of|initialism\s+of|acronym\s+of|clipping\s+of|synonym\s+of|inflection\s+of|see(?:\s+also)?)\s+(.+)$/i;
+const BAD_REDIRECT_TARGETS = new Set(['above', 'below', 'here', 'there', 'also']);
 
 export class DictionaryServiceUnavailable extends Error { }
 
@@ -59,28 +66,36 @@ async function getWithRetries(url) {
 }
 
 // --- Providers --------------------------------------------------------------
-// Every provider resolves to null ("not found") or { word, phonetic, meanings }
-// where meanings = [{ partOfSpeech, definitions: [{definition, example}], synonyms, antonyms }].
+// Every provider resolves to null ("not found") or { word, meanings, hindi }
+// where meanings = [{ partOfSpeech, definitions: [{definition, examples}], synonyms, antonyms }].
 
-// freedictionaryapi.com
+// freedictionaryapi.com (with Wiktionary per-sense translations)
 async function fetchFreeDictionaryApi(word) {
   const res = await getWithRetries(
-    `https://freedictionaryapi.com/api/v1/entries/en/${encodeURIComponent(word.toLowerCase())}`);
+    `https://freedictionaryapi.com/api/v1/entries/en/${encodeURIComponent(word.toLowerCase())}?translations=true`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`freedictionaryapi ${res.status}`);
 
   const data = await withTimeout(res.json(), REQUEST_TIMEOUT_MS);
   const entries = Array.isArray(data?.entries) ? data.entries : [];
-
-  const phonetic = entries.map((e) => (e.pronunciations || [])[0]?.text).find(Boolean) || null;
+  const headword = String(data?.word || word).trim();
 
   const meanings = [];
+  const hindiRaw = [];
   for (const e of entries) {
     const senses = e.senses || [];
     const definitions = senses
       .filter((s) => typeof s?.definition === 'string' && s.definition.trim())
-      .map((s) => ({ definition: s.definition, example: (s.examples || [])[0] || null }));
+      .map((s) => ({
+        definition: s.definition,
+        examples: (Array.isArray(s.examples) ? s.examples : [])
+          .filter((x) => typeof x === 'string' && x.trim()),
+      }));
     if (!definitions.length) continue;
+    for (const tr of [...senses.flatMap((s) => s.translations || []), ...(e.translations || [])]) {
+      const code = String(tr?.language?.code || '').toLowerCase();
+      if (code === 'hi' && isValidHindi(tr?.word, headword)) hindiRaw.push(tr.word);
+    }
     meanings.push({
       partOfSpeech: e.partOfSpeech || '',
       definitions,
@@ -89,7 +104,7 @@ async function fetchFreeDictionaryApi(word) {
     });
   }
   if (!meanings.length) return null;
-  return { word: data.word || word, phonetic, meanings };
+  return { word: headword, meanings, hindi: uniqCi(hindiRaw) };
 }
 
 // dictionaryapi.dev
@@ -102,22 +117,21 @@ async function fetchDictionaryApiDev(word) {
   const entries = await withTimeout(res.json(), REQUEST_TIMEOUT_MS);
   if (!Array.isArray(entries) || !entries.length) return null;
 
-  const phonetic = entries
-    .map((e) => e.phonetic || (e.phonetics || []).find((p) => p.text)?.text)
-    .find(Boolean) || null;
-
   const meanings = entries.flatMap((e) => (e.meanings || []).map((m) => {
     const defs = (m.definitions || []).filter((d) => typeof d?.definition === 'string' && d.definition.trim());
     return {
       partOfSpeech: m.partOfSpeech || '',
-      definitions: defs.map((d) => ({ definition: d.definition, example: d.example || null })),
+      definitions: defs.map((d) => ({
+        definition: d.definition,
+        examples: typeof d.example === 'string' && d.example.trim() ? [d.example] : [],
+      })),
       synonyms: uniqCi([...(m.synonyms || []), ...defs.flatMap((d) => d.synonyms || [])]),
       antonyms: uniqCi([...(m.antonyms || []), ...defs.flatMap((d) => d.antonyms || [])]),
     };
   })).filter((m) => m.definitions.length);
 
   if (!meanings.length) return null;
-  return { word: entries[0].word || word, phonetic, meanings };
+  return { word: entries[0].word || word, meanings, hindi: [] };
 }
 
 const PROVIDERS = [
@@ -176,7 +190,40 @@ function hedgedLookup(word) {
   });
 }
 
-// --- Formatting -------------------------------------------------------------
+// --- Redirects & Formatting -------------------------------------------------
+// Parse stub definitions like "Alternative spelling of bona fide." into { label, target }.
+function parseRedirect(defText) {
+  const text = String(defText ?? '').replace(/\s+/g, ' ').trim();
+  const m = REDIRECT_RE.exec(text);
+  if (!m) return null;
+  const raw = m[1]
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .replace(/\s*[;,:].*$/, '')
+    .split(/\s+or\s+/i)[0]
+    .trim();
+  const parsed = normalizeInput(raw);
+  if (!parsed.ok || BAD_REDIRECT_TARGETS.has(parsed.word.toLowerCase())) return null;
+  return {
+    label: text.replace(/[\s.,;:]+$/, '').replace(/^(.)/, (c) => c.toLowerCase()),
+    target: parsed.word,
+  };
+}
+
+function hasRealDefinition(entry) {
+  return entry.meanings.some((m) => m.definitions.some((d) => !parseRedirect(d.definition)));
+}
+
+function findFirstRedirect(entry) {
+  const self = String(entry.word ?? '').trim().toLowerCase();
+  for (const m of entry.meanings) {
+    for (const d of m.definitions) {
+      const r = parseRedirect(d.definition);
+      if (r && r.target.toLowerCase() !== self) return r;
+    }
+  }
+  return null;
+}
+
 // Providers often list the same part of speech several times (one per
 // etymology); show each part of speech once.
 function mergeByPartOfSpeech(meanings) {
@@ -202,64 +249,119 @@ function mergeByPartOfSpeech(meanings) {
   }));
 }
 
-function formatMeaning(m) {
-  const d = m.definitions[0];
-  const definition = briefDefinition(d.definition, MAX_DEFINITION_CHARS);
-  const lines = [m.partOfSpeech
-    ? `<b>${escapeHtml(m.partOfSpeech)}</b> \u2014 ${escapeHtml(definition)}`
-    : escapeHtml(definition)];
-
-  const example = typeof d.example === 'string' ? d.example.replace(/\s+/g, ' ').trim() : '';
-  if (example && example.length <= MAX_EXAMPLE_CHARS) lines.push(`e.g. "${escapeHtml(example)}"`);
-
-  return { text: lines.join('\n'), definition, synonyms: m.synonyms, antonyms: m.antonyms };
+function pickExample(examples) {
+  for (const raw of examples || []) {
+    if (typeof raw !== 'string') continue;
+    const ex = raw.replace(/\s+/g, ' ').trim();
+    if (ex && ex.length <= MAX_EXAMPLE_CHARS) return ex;
+  }
+  return '';
 }
 
-// Compact card: headword + pronunciation, one short definition per part of
-// speech, then a single merged synonyms / antonyms line (collecting across all
-// merged parts of speech so extras from a 3rd POS are still surfaced).
-function formatEntry(entry) {
+function formatMeaning(m, maxDefs) {
+  const realDefs = m.definitions.filter((d) => !parseRedirect(d.definition));
+  const pool = realDefs.length ? realDefs : m.definitions;
+
+  const seen = new Set();
+  const chosen = [];
+  for (const d of pool) {
+    const brief = briefDefinition(d.definition, MAX_DEFINITION_CHARS);
+    const key = brief.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!brief || seen.has(key)) continue;
+    seen.add(key);
+    chosen.push({ definition: brief, example: pickExample(d.examples) });
+    if (chosen.length >= maxDefs) break;
+  }
+  if (!chosen.length) return null;
+
+  const lines = [];
+  if (m.partOfSpeech) lines.push(`<b>${escapeHtml(m.partOfSpeech)}</b>`);
+  chosen.forEach((item, i) => {
+    const prefix = chosen.length > 1 ? `${i + 1}. ` : '';
+    lines.push(`${prefix}${escapeHtml(item.definition)}`);
+    if (item.example) lines.push(`\u25B8 <i>"${escapeHtml(item.example)}"</i>`);
+  });
+
+  return { text: lines.join('\n'), definition: chosen[0].definition };
+}
+
+// Clean HTML card (English only; lookup.js appends Hindi at the bottom).
+function formatEntry(entry, redirectNote = null) {
   const word = String(entry.word ?? '').trim();
-  const phonetic = typeof entry.phonetic === 'string' ? entry.phonetic.trim() : '';
-  const merged = mergeByPartOfSpeech(entry.meanings);
-  const blocks = merged.slice(0, MAX_MEANINGS).map(formatMeaning);
-  const synonyms = uniqCi(merged.flatMap((m) => m.synonyms), word).slice(0, MAX_SYNONYMS);
-  const antonyms = uniqCi(merged.flatMap((m) => m.antonyms), word).slice(0, MAX_ANTONYMS);
+  const allMerged = mergeByPartOfSpeech(entry.meanings);
+  const realOnly = allMerged.filter((m) => m.definitions.some((d) => !parseRedirect(d.definition)));
+  const displayMeanings = (realOnly.length ? realOnly : allMerged).slice(0, MAX_MEANINGS);
 
-  const bold = (list) => list.map((s) => `<b>${escapeHtml(s)}</b>`).join(', ');
-  const head = phonetic
-    ? `<b>${escapeHtml(word)}</b> <i>${escapeHtml(phonetic)}</i>`
-    : `<b>${escapeHtml(word)}</b>`;
+  const blocks = displayMeanings
+    .map((m, i) => formatMeaning(m, i === 0 ? MAX_DEFS_PRIMARY : 1))
+    .filter(Boolean);
+  const synonyms = uniqCi(allMerged.flatMap((m) => m.synonyms), word).slice(0, MAX_SYNONYMS);
+  const antonyms = uniqCi(allMerged.flatMap((m) => m.antonyms), word).slice(0, MAX_ANTONYMS);
 
-  const sections = [head, blocks.map((b) => b.text).join('\n')];
+  const headLines = [`<b>${escapeHtml(word)}</b>`];
+  if (redirectNote) {
+    headLines.push(`<i>(from ${escapeHtml(redirectNote.from)} \u2014 ${escapeHtml(redirectNote.label)})</i>`);
+  }
+
+  const sections = [headLines.join('\n'), ...blocks.map((b) => b.text)];
   const extras = [];
-  if (synonyms.length) extras.push(`Synonyms: ${bold(synonyms)}`);
-  if (antonyms.length) extras.push(`Antonyms: ${bold(antonyms)}`);
+  if (synonyms.length) extras.push(`<b>Synonyms:</b> ${synonyms.map(escapeHtml).join(', ')}`);
+  if (antonyms.length) extras.push(`<b>Antonyms:</b> ${antonyms.map(escapeHtml).join(', ')}`);
   if (extras.length) sections.push(extras.join('\n'));
 
+  const hindiList = uniqCi(entry.hindi || [], word).slice(0, MAX_HINDI_TERMS);
   return {
     text: sections.join('\n\n'),
     word,
     definition: blocks[0]?.definition ?? null,
     synonyms,
     antonyms,
+    hindi: hindiList.length ? hindiList.join(', ') : null,
   };
 }
 
 // --- Orchestration ----------------------------------------------------------
+// Try the queried term; for multi-word misses (e.g. "self aware"), try hyphenated once.
+async function lookupRaw(word) {
+  let result = await hedgedLookup(word);
+  if (!result.entry && result.definitive && word.includes(' ')) {
+    const hyphenated = word.replace(/\s+/g, '-');
+    const retry = await hedgedLookup(hyphenated);
+    if (retry.entry) result = retry;
+  }
+  return result;
+}
+
 // Network lookup. Throws DictionaryServiceUnavailable if no provider answered.
+// Automatically follows stub cross-references (e.g. bonafide -> bona fide) up to 1 hop.
 export async function getWordInfo(word) {
   const t0 = Date.now();
-  const { entry, definitive, lastError } = await hedgedLookup(word);
+  const { entry, definitive, lastError } = await lookupRaw(word);
   console.log(`lookup "${word}": ${Date.now() - t0}ms, ` +
     `${entry ? 'found' : definitive ? 'not found' : 'providers down'}`);
 
-  if (entry) return formatEntry(entry);
+  if (entry) {
+    if (!hasRealDefinition(entry)) {
+      const redirect = findFirstRedirect(entry);
+      if (redirect) {
+        try {
+          const hopped = await lookupRaw(redirect.target);
+          if (hopped.entry && hasRealDefinition(hopped.entry)) {
+            console.log(`followed "${entry.word}" -> "${hopped.entry.word}"`);
+            return formatEntry(hopped.entry, { from: entry.word, label: redirect.label });
+          }
+        } catch (e) {
+          console.warn(`Redirect lookup failed for "${redirect.target}": ${e}`);
+        }
+      }
+    }
+    return formatEntry(entry);
+  }
 
   if (definitive) {
     return {
       text: `Sorry, I couldn't find a definition for <b>${escapeHtml(word)}</b>.`,
-      word: null, definition: null, synonyms: [], antonyms: []
+      word: null, definition: null, synonyms: [], antonyms: [], hindi: null,
     };
   }
   throw new DictionaryServiceUnavailable(`All dictionary providers unavailable: ${lastError}`);
